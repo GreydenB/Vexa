@@ -30,5 +30,16 @@ tools = [
             "required": ["question"],
             "additionalProperties": False
         }
+    },
+    {
+        "type": "function",
+        "name": "open_popup",
+        "description": "Show or reopen the floating Vexa pop-up button on the screen if it was closed.",
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False
+        }
     }
 ]

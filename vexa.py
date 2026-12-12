@@ -13,10 +13,12 @@ import msvcrt
 import threading
 from rapidfuzz.fuzz import ratio
 import json
+import queue
 import re
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from vexa_pop_up import initialize_popup
 from waveform_overlay import (
     create_waveform,
     display_amplitude,
@@ -30,7 +32,39 @@ import vexa_tools
 FUNCTIONS = {
     "open_application": vexa_tools.open_application,
     "take_screenshot": vexa_tools.take_screenshot,
+    "open_popup": vexa_tools.open_popup,
 }
+
+_popup_commands: queue.Queue[tuple[str, object | None]] = queue.Queue()
+_popup_interrupt = threading.Event()
+
+
+def submit_popup_command(action: str) -> None:
+    """Queue a command from the floating pop-up button and wake the audio loop."""
+    if action == "screenshot":
+        def _capture_and_queue() -> None:
+            captured = vexa_tools.take_screenshot()
+            _popup_commands.put(("screenshot", captured))
+            _popup_interrupt.set()
+
+        threading.Thread(target=_capture_and_queue, daemon=True).start()
+        return
+
+    _popup_commands.put((action, None))
+    _popup_interrupt.set()
+
+
+def _pop_latest_popup_command() -> tuple[str, object | None] | None:
+    """Drain queued pop-up commands and return the most recent one."""
+    latest = None
+    while True:
+        try:
+            latest = _popup_commands.get_nowait()
+        except queue.Empty:
+            break
+    if latest is not None:
+        _popup_interrupt.clear()
+    return latest
 
 _SCREENSHOT_VERBS = {
     "take",
@@ -193,9 +227,21 @@ def record_fixed_window(
     microphone,
     seconds=1.5,
     filename="wake_word.wav",
+    stop_event: threading.Event | None = None,
 ):
-    frames = int(seconds * SAMPLE_RATE)
-    audio = microphone.read(frames)
+    total_frames = int(seconds * SAMPLE_RATE)
+    chunk_frames = microphone.block_size
+    chunks = []
+    remaining = total_frames
+
+    while remaining > 0:
+        if stop_event is not None and stop_event.is_set():
+            return False
+        read_frames = min(chunk_frames, remaining)
+        chunks.append(microphone.read(read_frames))
+        remaining -= read_frames
+
+    audio = np.concatenate(chunks, axis=0)
     sf.write(filename, audio, SAMPLE_RATE)
 
     # if the RMS amplitude is below a threshold, consider it silence and return False
@@ -213,6 +259,7 @@ def record_audio(
     silence_threshold: float = 0.005,
     silence_duration: float = 2.0,
     microphone: MicrophoneStream | None = None,
+    stop_event: threading.Event | None = None,
 ):
     
     # Short chunks make the waveform react promptly while the user speaks.
@@ -222,6 +269,8 @@ def record_audio(
     silent_chunks = 0
     has_heard_speech = False
     while elapsed < max_seconds:
+        if stop_event is not None and stop_event.is_set():
+            break
         try:
             chunk = microphone.read(chunk_size)
         except Exception as e:
@@ -337,6 +386,28 @@ def main():
         while True:
             start = time.time()
 
+            # Check for commands from the floating pop-up button
+            popup_cmd = _pop_latest_popup_command()
+            popup_action = None
+            popup_payload = None
+            if popup_cmd is not None:
+                popup_action, popup_payload = popup_cmd
+                if popup_action == "power_down":
+                    print("\nVexa: Powering down.\n")
+                    LISTENING_OFF_SFX.play()
+                    return
+                if popup_action == "stop_listening":
+                    listening = False
+                    hide_waveform()
+                    LISTENING_OFF_SFX.play()
+                    print("\nVexa: Stopped listening.\n")
+                    continue
+                if popup_action == "start_listening":
+                    listening = True
+                    LISTENING_SFX.play()
+                    print("\nVexa: Listening\n")
+                    continue
+
             # Swap to text input mode if "t+=" is pressed
             if keyboard.is_pressed("t+="):
                 clear_buffer()
@@ -352,49 +423,114 @@ def main():
                     continue
 
             # Swap to audio input mode if "shift+q" is pressed
-            if keyboard.is_pressed("shift+q"):
-                listening = True
-                LISTENING_SFX.play()
-                print("\nVexa: Listening\n")
+            if popup_action in ("wake", "start_conversation", "screenshot") or keyboard.is_pressed("shift+q"):
+                if popup_action is None:
+                    listening = True
+                    LISTENING_SFX.play()
+                    print("\nVexa: Listening\n")
 
-                time.sleep(0.5)  # Debounce to prevent rapid toggling
-                
-            # Listen for wake word if no input mode is active
-            elif listening:
+                    time.sleep(0.5)  # Debounce to prevent rapid toggling
+                else:
+                    listening = True
+
+            # Listen for wake word if listening is active (or enter immediately on pop-up trigger)
+            if listening:
                 try:
+                    trigger_mode = popup_action
+                    if trigger_mode is None:
+                        audio_detected = record_fixed_window(
+                            microphone,
+                            seconds=1.5,
+                            filename="wake_word.wav",
+                            stop_event=_popup_interrupt,
+                        )
+                        if _popup_interrupt.is_set():
+                            continue
+                        if not audio_detected:
+                            print("No audio detected")
+                            continue
+                        else:
+                            print("Audio detected")
+                        transcript = transcribe_audio(
+                            "wake_word.wav"
+                        ).lower()
 
-                    audio_detected = record_fixed_window(
-                        microphone,
-                        seconds=1.5,
-                        filename="wake_word.wav",
-                    )
-                    if not audio_detected:
-                        print("No audio detected")
-                        continue
-                    else:
-                        print("Audio detected")
-                    transcript = transcribe_audio(
-                        "wake_word.wav"
-                    ).lower()
+                        print(
+                            f"Wake word check transcript: {transcript}"
+                        )
+                        if wake_word_match(transcript):
+                            trigger_mode = "wake"
 
-                    print(
-                        f"Wake word check transcript: {transcript}"
-                    )
-
-                    if wake_word_match(transcript):
-                        LISTENING_SFX.play()
-                        create_waveform()
-                        
+                    if trigger_mode is not None:
                         convo_ended = False
                         initial_prompt = True
                         pending_screenshot = None
+
+                        if trigger_mode == "start_conversation":
+                            initial_prompt = False
+                            print("\nVexa: Conversation started.\n")
+                            BEGIN_CONVERSATION_SFX.play()
+                            create_waveform()
+                        elif trigger_mode == "screenshot":
+                            if isinstance(popup_payload, str) and popup_payload.startswith("data:image/"):
+                                pending_screenshot = popup_payload
+                                print("\nVexa: Screenshot captured. Listening for your question...\n")
+                                LISTENING_SFX.play()
+                                create_waveform()
+                            else:
+                                print(f"\nVexa: {popup_payload}\n")
+                                continue
+                        else:
+                            LISTENING_SFX.play()
+                            create_waveform()
+
                         while not convo_ended:
+                            mid_cmd = _pop_latest_popup_command()
+                            if mid_cmd is not None:
+                                mid_action, mid_payload = mid_cmd
+                                if mid_action == "power_down":
+                                    print("\nVexa: Powering down.\n")
+                                    listening = False
+                                    convo_ended = True
+                                    hide_waveform()
+                                    LISTENING_OFF_SFX.play()
+                                    return
+                                if mid_action == "stop_listening":
+                                    listening = False
+                                    convo_ended = True
+                                    pending_screenshot = None
+                                    hide_waveform()
+                                    LISTENING_OFF_SFX.play()
+                                    print("\nVexa: Stopped listening.\n")
+                                    break
+                                if mid_action == "start_listening":
+                                    listening = True
+                                    convo_ended = True
+                                    pending_screenshot = None
+                                    hide_waveform()
+                                    LISTENING_SFX.play()
+                                    print("\nVexa: Listening\n")
+                                    break
+                                if mid_action == "start_conversation":
+                                    initial_prompt = False
+                                    print("\nVexa: Conversation started.\n")
+                                    BEGIN_CONVERSATION_SFX.play()
+                                elif mid_action == "wake":
+                                    LISTENING_SFX.play()
+                                elif mid_action == "screenshot" and isinstance(mid_payload, str) and mid_payload.startswith("data:image/"):
+                                    pending_screenshot = mid_payload
+                                    print("\nVexa: Screenshot captured. Listening for your question...\n")
+                                    LISTENING_SFX.play()
+
                             microphone.restart()
                             record_audio(
                                 app=True,
                                 seconds=30,
                                 microphone=microphone,
+                                stop_event=_popup_interrupt,
                             )
+                            if _popup_interrupt.is_set():
+                                continue
                             user_input = transcribe_audio()
 
                             print("TRANSCRIPT:", repr(user_input))
@@ -571,7 +707,7 @@ def main():
                             while pygame.mixer.music.get_busy():
                                 time.sleep(0.1)
 
-                            if not convo_ended:
+                            if not convo_ended and not _popup_interrupt.is_set():
                                 create_waveform()
                                 LISTENING_SFX.play()
                             
@@ -589,7 +725,9 @@ def main():
 
 if __name__ == "__main__":
     app = QApplication([])
+    app.setQuitOnLastWindowClosed(False)
     initialize_waveform()
+    initialize_popup(submit_popup_command)
 
     def run_assistant() -> None:
         try:

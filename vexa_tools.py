@@ -7,6 +7,7 @@ import sys
 
 import mss
 import mss.tools
+from vexa_pop_up import show_popup
 
 if sys.platform == "win32":
     _user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -75,3 +76,8 @@ def take_screenshot(question: str = ""):
 
     encoded = base64.b64encode(png_bytes).decode("ascii")
     return f"data:image/png;base64,{encoded}"
+
+
+def open_popup():
+    show_popup()
+    return "Pop-up button is back on screen."
