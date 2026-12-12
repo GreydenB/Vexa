@@ -575,7 +575,7 @@ class WaveformController(QObject):
         self.show_requested.connect(self.show, Qt.QueuedConnection)
         self.hide_requested.connect(self.hide, Qt.QueuedConnection)
         self.amplitude_requested.connect(
-            self.display_amplitude,
+            self._display_amplitude_on_gui,
             Qt.QueuedConnection,
         )
         self.shutdown_requested.connect(
@@ -595,10 +595,11 @@ class WaveformController(QObject):
         if screen is None:
             raise RuntimeError("No primary display is available.")
 
-        self._overlay = AnimationWindow()
-        self._overlay.fit_to_screen(screen.geometry())
-        screen.geometryChanged.connect(self._overlay.fit_to_screen)
-        return self._overlay
+        overlay = AnimationWindow()
+        overlay.fit_to_screen(screen.geometry())
+        screen.geometryChanged.connect(overlay.fit_to_screen)
+        self._overlay = overlay
+        return overlay
 
     @Slot()
     def show(self) -> None:
@@ -615,8 +616,16 @@ class WaveformController(QObject):
             self._overlay.hide()
 
     @Slot(float)
-    def display_amplitude(self, amplitude: float) -> None:
+    def _display_amplitude_on_gui(self, amplitude: float) -> None:
         self._ensure_overlay().display_amplitude(amplitude)
+
+    def submit_amplitude(self, amplitude: float) -> None:
+        """Forward amplitude directly to the overlay lock once initialized."""
+        overlay = self._overlay
+        if overlay is not None:
+            overlay.display_amplitude(amplitude)
+        else:
+            self.amplitude_requested.emit(float(amplitude))
 
 
 _controller: WaveformController | None = None
@@ -649,8 +658,8 @@ def hide_waveform() -> None:
 
 
 def display_amplitude(amplitude: float) -> None:
-    """Send an amplitude sample to the GUI thread."""
-    _get_controller().amplitude_requested.emit(float(amplitude))
+    """Send an amplitude sample safely from any thread."""
+    _get_controller().submit_amplitude(float(amplitude))
 
 
 def shutdown_application() -> None:
