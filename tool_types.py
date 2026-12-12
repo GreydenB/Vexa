@@ -14,5 +14,21 @@ tools = [
             "required": ["app_name"],
             "additionalProperties": False
         }
+    },
+    {
+        "type": "function",
+        "name": "take_screenshot",
+        "description": "Take a screenshot of the user's screen so GPT can see it and answer their question.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "The user's question or request about what is on the screen"
+                }
+            },
+            "required": ["question"],
+            "additionalProperties": False
+        }
     }
 ]

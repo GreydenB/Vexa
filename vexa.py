@@ -13,6 +13,7 @@ import msvcrt
 import threading
 from rapidfuzz.fuzz import ratio
 import json
+import re
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
@@ -27,7 +28,50 @@ import tool_types
 import vexa_tools
 
 FUNCTIONS = {
-    "open_application": vexa_tools.open_application
+    "open_application": vexa_tools.open_application,
+    "take_screenshot": vexa_tools.take_screenshot,
+}
+
+_SCREENSHOT_VERBS = {
+    "take",
+    "grab",
+    "capture",
+    "get",
+    "snap",
+    "make",
+    "look",
+    "see",
+    "check",
+    "view",
+}
+_FOLLOWUP_QUESTION_WORDS = {
+    "what",
+    "whats",
+    "what's",
+    "why",
+    "how",
+    "where",
+    "who",
+    "when",
+    "which",
+    "and",
+    "explain",
+    "tell",
+    "read",
+    "describe",
+    "analyze",
+    "fix",
+    "help",
+    "summarize",
+    "translate",
+    "find",
+    "solve",
+    "wrong",
+    "error",
+    "issue",
+    "problem",
+    "mean",
+    "means",
 }
 
 
@@ -100,6 +144,22 @@ class MicrophoneStream:
         available = self.stream.read_available
         if available > 0:
             self.stream.read(available)  # Discard queued microphone data
+
+
+def is_standalone_screenshot_request(transcript: str) -> bool:
+    """Return True when the user asked for a screenshot without asking a question yet."""
+    normalized = transcript.lower()
+    words = set(re.sub(r"[^\w\s']", " ", normalized).split())
+
+    wants_screenshot = (
+        "screenshot" in normalized
+        or "screen shot" in normalized
+        or ("screen" in words and bool(words & _SCREENSHOT_VERBS))
+    )
+    if not wants_screenshot:
+        return False
+
+    return not bool(words & _FOLLOWUP_QUESTION_WORDS)
 
 
 def clear_buffer():
@@ -327,6 +387,7 @@ def main():
                         
                         convo_ended = False
                         initial_prompt = True
+                        pending_screenshot = None
                         while not convo_ended:
                             microphone.restart()
                             record_audio(
@@ -355,8 +416,19 @@ def main():
                             elif END_CONVERSATION_KEYWORD in user_input.lower():
                                 convo_ended = True
                                 initial_prompt = False
+                                pending_screenshot = None
                                 print("\nVexa: Conversation ended.\n")
                                 END_CONVERSATION_SFX.play()
+                                continue
+                            elif is_standalone_screenshot_request(user_input):
+                                captured = vexa_tools.take_screenshot()
+                                if isinstance(captured, str) and captured.startswith("data:image/"):
+                                    pending_screenshot = captured
+                                    print("\nVexa: Screenshot captured. Listening for your question...\n")
+                                    LISTENING_SFX.play()
+                                else:
+                                    pending_screenshot = None
+                                    print(f"\nVexa: {captured}\n")
                                 continue
                             elif initial_prompt:
                                 convo_ended = True
@@ -365,11 +437,13 @@ def main():
                             if END_LISTENING_KEYWORD in user_input.lower():
                                 listening = False
                                 convo_ended = True
+                                pending_screenshot = None
                                 print("\nVexa: Stopped listening.\n")
                                 
 
                             if "clear memory" in user_input.lower():
                                 conversation = [conversation[0]]
+                                pending_screenshot = None
                                 print("\nVexa: Memory cleared.\n")
                                 continue
 
@@ -383,16 +457,38 @@ def main():
                                 "content": user_input
                             })
 
-                        
+                            request_input = list(conversation)
+                            if pending_screenshot:
+                                request_input[-1] = {
+                                    "role": "user",
+                                    "content": [
+                                        {
+                                            "type": "input_text",
+                                            "text": f"{user_input}\n[Screenshot captured and attached.]",
+                                        },
+                                        {
+                                            "type": "input_image",
+                                            "image_url": pending_screenshot,
+                                        },
+                                    ],
+                                }
+                                pending_screenshot = None
 
                             response = client.responses.create(
-                            model="gpt-5.4",
-                            input = conversation,
-                            tools= tool_types.tools
+                                model="gpt-5.4",
+                                input=request_input,
+                                tools=tool_types.tools,
                             )
-                            for item in response.output:
-                                if item.type == "function_call":
 
+                            tool_calls = [
+                                item for item in response.output
+                                if item.type == "function_call"
+                            ]
+                            if tool_calls:
+                                follow_up_input = list(request_input)
+                                screenshot_data_url = None
+
+                                for item in tool_calls:
                                     function_name = item.name
                                     arguments = json.loads(item.arguments)
 
@@ -400,9 +496,56 @@ def main():
                                     print(f"Arguments: {arguments}")
 
                                     function = FUNCTIONS.get(function_name)
+                                    result = (
+                                        function(**arguments)
+                                        if function
+                                        else f"Unknown function: {function_name}"
+                                    )
 
-                                    if function:
-                                        result = function(**arguments)
+                                    follow_up_input.append({
+                                        "type": "function_call",
+                                        "call_id": item.call_id,
+                                        "name": item.name,
+                                        "arguments": item.arguments,
+                                    })
+
+                                    if (
+                                        function_name == "take_screenshot"
+                                        and isinstance(result, str)
+                                        and result.startswith("data:image/")
+                                    ):
+                                        screenshot_data_url = result
+                                        tool_output = "Screenshot captured and attached below."
+                                    else:
+                                        tool_output = str(result)
+
+                                    follow_up_input.append({
+                                        "type": "function_call_output",
+                                        "call_id": item.call_id,
+                                        "output": tool_output,
+                                    })
+
+                                if screenshot_data_url:
+                                    follow_up_input.append({
+                                        "role": "user",
+                                        "content": [
+                                            {
+                                                "type": "input_text",
+                                                "text": "Here is the captured screenshot. Answer the user's question concisely.",
+                                            },
+                                            {
+                                                "type": "input_image",
+                                                "image_url": screenshot_data_url,
+                                            },
+                                        ],
+                                    })
+
+                                response = client.responses.create(
+                                    model="gpt-5.4",
+                                    input=follow_up_input,
+                                    tools=tool_types.tools,
+                                )
+
                             reply = response.output_text
                             
                             conversation.append({
