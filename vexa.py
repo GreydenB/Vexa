@@ -33,12 +33,18 @@ FUNCTIONS = {
 
 
 END_LISTENING_KEYWORD = "stop listening"
-END_CONVERSATION_KEYWORD = "end conversation"
+START_CONVERSATION_KEYWORD = "start conversation"
+END_CONVERSATION_KEYWORD = "stop conversation"
 END_LOOP_KEYWORD = "power down"
 MAX_MESSAGES = 10
 SAMPLE_RATE = 16000
 AUDIO_FILE = "user_input.wav"
 TTS_FILE = "vexa_reply.mp3"
+SOUNDS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Sounds")
+LISTENING_SOUND = os.path.join(SOUNDS_DIR, "listening.mp3")
+LISTENING_OFF_SOUND = os.path.join(SOUNDS_DIR, "listeningoff.mp3")
+BEGIN_CONVERSATION_SOUND = os.path.join(SOUNDS_DIR, "begin_conversation.mp3")
+END_CONVERSATION_SOUND = os.path.join(SOUNDS_DIR, "end_conversation.mp3")
 
 
 
@@ -279,7 +285,7 @@ def main():
             # Swap to audio input mode if "shift+q" is pressed
             if keyboard.is_pressed("shift+q"):
                 listening = True
-                pygame.mixer.music.load("listening.mp3")
+                pygame.mixer.music.load(LISTENING_SOUND)
                 pygame.mixer.music.play()
                 print("\nVexa: Listening\n")
 
@@ -288,7 +294,7 @@ def main():
             # Listen for wake word if no input mode is active
             elif listening:
                 try:
-                
+
                     audio_detected = record_fixed_window(
                         microphone,
                         seconds=1.5,
@@ -308,11 +314,12 @@ def main():
                     )
 
                     if wake_word_match(transcript):
-                        pygame.mixer.music.load("listening.mp3")
+                        pygame.mixer.music.load(LISTENING_SOUND)
                         pygame.mixer.music.play()
                         create_waveform()
-
+                        
                         convo_ended = False
+                        initial_prompt = True
                         while not convo_ended:
                             microphone.restart()
                             record_audio(
@@ -328,11 +335,28 @@ def main():
                                 print("\nVexa: Powering down.\n")
                                 listening = False
                                 convo_ended = True
+                                pygame.mixer.music.load(LISTENING_OFF_SOUND)
+                                pygame.mixer.music.play()
                                 return
 
-                            if END_CONVERSATION_KEYWORD in user_input.lower():
+                            if START_CONVERSATION_KEYWORD in user_input.lower():
+                                convo_ended = False
+                                initial_prompt = False
+                                print("\nVexa: Conversation started.\n")
+                                pygame.mixer.music.load(BEGIN_CONVERSATION_SOUND)
+                                pygame.mixer.music.play()
+                                time.sleep(0.05)
+                                continue
+                            elif END_CONVERSATION_KEYWORD in user_input.lower():
                                 convo_ended = True
+                                initial_prompt = False
                                 print("\nVexa: Conversation ended.\n")
+                                pygame.mixer.music.load(END_CONVERSATION_SOUND)
+                                pygame.mixer.music.play()
+                                continue
+                            elif initial_prompt:
+                                convo_ended = True
+                                initial_prompt = False
 
                             if END_LISTENING_KEYWORD in user_input.lower():
                                 listening = False
@@ -340,7 +364,7 @@ def main():
                                 print("\nVexa: Stopped listening.\n")
                                 
 
-                            if user_input.lower() == "clear memory":
+                            if "clear memory" in user_input.lower():
                                 conversation = [conversation[0]]
                                 print("\nVexa: Memory cleared.\n")
                                 continue
@@ -402,8 +426,9 @@ def main():
 
                             if not convo_ended:
                                 create_waveform()
-                                pygame.mixer.music.load("listening.mp3")
+                                pygame.mixer.music.load(LISTENING_SOUND)
                                 pygame.mixer.music.play()
+                            
                 except Exception as error:
                     print(f"Wake word check failed: {error}")
 
