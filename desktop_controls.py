@@ -1,0 +1,166 @@
+"""On-demand Windows desktop observations and actions for Vexa.
+
+Nothing in this module watches the screen or calls a model while Vexa is idle.
+Element references are short lived: after the window changes, the agent must
+observe again rather than click an old coordinate or a stale accessibility ID.
+"""
+
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+import sys
+import time
+import uuid
+
+
+MAX_CONTROLS = 100
+SCREEN_TTL_SECONDS = 15
+BLOCKED_CONTROL_NAMES = (
+    "delete", "remove", "erase", "discard", "clear all", "purchase",
+    "buy now", "place order", "pay now", "send", "submit", "publish",
+    "post", "transfer", "unsubscribe",
+)
+
+if sys.platform == "win32":
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _user32.GetForegroundWindow.argtypes = ()
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    _user32.GetWindowTextW.restype = ctypes.c_int
+else:
+    _user32 = None
+
+
+class DesktopControls:
+    def __init__(self):
+        self._controls = {}
+        self._window_handle = None
+        self._screen = None
+
+    @staticmethod
+    def _foreground_window():
+        if sys.platform != "win32":
+            raise RuntimeError("Desktop control requires Windows.")
+        handle = _user32.GetForegroundWindow()
+        if not handle:
+            raise RuntimeError("No foreground window is available.")
+        title = ctypes.create_unicode_buffer(512)
+        _user32.GetWindowTextW(handle, title, len(title))
+        return handle, title.value
+
+    def observe_window(self) -> str:
+        """Read the active window's accessibility tree only when asked."""
+        from pywinauto import Desktop
+
+        handle, title = self._foreground_window()
+        root = Desktop(backend="uia").window(handle=handle)
+        generation = uuid.uuid4().hex[:8]
+        self._controls = {}
+        self._window_handle = handle
+        lines = [f"Active window: {title or '(untitled)'}"]
+
+        # Breadth-first traversal avoids spending the whole budget on one panel.
+        pending = [root]
+        visited = 0
+        while pending and len(self._controls) < MAX_CONTROLS and visited < 300:
+            control = pending.pop(0)
+            visited += 1
+            try:
+                info = control.element_info
+                name = (info.name or "").strip()[:100]
+                control_type = str(info.control_type or "")
+                automation_id = str(info.automation_id or "")[:80]
+                if control.is_visible() and (name or control_type == "Edit"):
+                    reference = f"{generation}:{len(self._controls) + 1}"
+                    self._controls[reference] = (
+                        control, (name, control_type, automation_id)
+                    )
+                    lines.append(f"{reference} | {control_type} | {name or '(unnamed)'}")
+                pending.extend(control.children())
+            except Exception:
+                continue  # A window may close or change while it is being read.
+
+        if not self._controls:
+            lines.append("No readable controls. Try inspect_screen instead.")
+        elif pending:
+            lines.append("More controls exist; this is a bounded snapshot.")
+        return "\n".join(lines)
+
+    def _resolve(self, control_id: str):
+        handle, _ = self._foreground_window()
+        if handle != self._window_handle or control_id not in self._controls:
+            raise RuntimeError("The window or control list changed. Observe the window again.")
+        control, signature = self._controls[control_id]
+        info = control.element_info
+        current = (
+            (info.name or "").strip()[:100],
+            str(info.control_type or ""),
+            str(info.automation_id or "")[:80],
+        )
+        if current != signature or not control.is_visible():
+            raise RuntimeError("That control changed. Observe the window again.")
+        if not control.is_enabled():
+            raise RuntimeError("That control is disabled.")
+        return control, signature
+
+    def click_control(self, control_id: str) -> str:
+        control, (name, kind, _) = self._resolve(control_id)
+        if any(word in name.lower() for word in BLOCKED_CONTROL_NAMES):
+            return f"Manual action required: please click '{name}' yourself if you want to proceed."
+        if kind not in {
+            "Button", "Hyperlink", "MenuItem", "CheckBox", "RadioButton",
+            "ListItem", "TabItem", "ComboBox", "TreeItem",
+        }:
+            return "Choose an actionable control. Use type_text for an Edit field."
+        try:
+            control.invoke()  # Accessibility action; no mouse movement needed.
+        except (AttributeError, RuntimeError, OSError):
+            control.click_input()
+        self._controls = {}  # The click may have changed the whole interface.
+        return f"Activated {kind} '{name}'. Observe again to verify the result."
+
+    def type_text(self, control_id: str, text: str) -> str:
+        control, (name, kind, _) = self._resolve(control_id)
+        if kind != "Edit":
+            return "Choose an Edit control before entering text."
+        if len(text) > 2000:
+            return "Text is too long for one desktop action."
+        control.set_edit_text(text)
+        self._controls = {}
+        return f"Entered text in '{name or 'edit field'}'. It was not submitted."
+
+    def inspect_screen(self) -> tuple[str, str]:
+        """Return the image and its real desktop coordinates as separate values."""
+        import base64
+        import mss
+        import mss.tools
+
+        handle, _ = self._foreground_window()
+        with mss.mss() as session:
+            # The virtual display covers windows on every monitor, including
+            # monitors with negative x/y coordinates.
+            monitor = session.monitors[0]
+            shot = session.grab(monitor)
+            image = mss.tools.to_png(shot.rgb, shot.size)
+        bounds = (monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+        self._screen = (bounds, handle, time.monotonic())
+        description = f"Screenshot of desktop: left={bounds[0]}, top={bounds[1]}, width={bounds[2]}, height={bounds[3]}."
+        return description, "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+
+    def click_point(self, x: int, y: int) -> str:
+        if self._screen is None:
+            return "Inspect the screen first to obtain current coordinates."
+        (left, top, width, height), handle, captured_at = self._screen
+        current_handle, _ = self._foreground_window()
+        self._screen = None  # Require fresh visual evidence before every click.
+        if current_handle != handle or time.monotonic() - captured_at > SCREEN_TTL_SECONDS:
+            return "The screen observation is stale. Inspect the screen again."
+        if not (left <= x < left + width and top <= y < top + height):
+            return "Coordinates are outside the captured desktop."
+        from approval_ui import confirm_visual_click
+        if not confirm_visual_click(x, y):
+            return "The user did not approve the visual click. Stop this task."
+        from pywinauto import mouse
+        mouse.click(coords=(x, y))
+        return f"Clicked ({x}, {y}). Observe the window or screen to verify."

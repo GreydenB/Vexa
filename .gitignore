@@ -2,3 +2,6 @@
 vexa_reply.mp3
 user_input.wav
 wake_word.wav
+*.py[cod]
+__pycache__/
+.venv/

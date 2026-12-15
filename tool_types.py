@@ -41,5 +41,30 @@ tools = [
             "required": [],
             "additionalProperties": False
         }
+    },
+    {
+        "type": "function", "name": "observe_window",
+        "description": "Read the visible controls of the active Windows app as text. Start desktop tasks here; no screenshot or image model is needed.",
+        "parameters": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
+    },
+    {
+        "type": "function", "name": "click_control",
+        "description": "Activate a control ID from the latest observe_window result. Observe again after acting. Sending, deleting, and purchases require the user's manual action.",
+        "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}}, "required": ["control_id"], "additionalProperties": False}
+    },
+    {
+        "type": "function", "name": "type_text",
+        "description": "Replace text in an Edit control from observe_window. This never submits the form.",
+        "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}, "text": {"type": "string"}}, "required": ["control_id", "text"], "additionalProperties": False}
+    },
+    {
+        "type": "function", "name": "inspect_screen",
+        "description": "Capture a screenshot for vision only if the active window's accessibility controls cannot express the task. Follow with click_point if a visual click is necessary.",
+        "parameters": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
+    },
+    {
+        "type": "function", "name": "click_point",
+        "description": "Ask the user to approve a visual click at desktop coordinates x,y in the latest inspect_screen screenshot. Requires a fresh screenshot and the same active window.",
+        "parameters": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["x", "y"], "additionalProperties": False}
     }
 ]
