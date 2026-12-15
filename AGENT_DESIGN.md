@@ -14,7 +14,7 @@ handles a user request as a small sequence of observations and actions:
 4. The result goes back to the model via `previous_response_id` and
    `function_call_output`. It can observe the changed window and continue.
 5. If the control tree does not expose the task, `inspect_screen` sends a
-   screenshot. An image-based `click_point` requires a *fresh* screenshot and
+   screenshot of the active window. An image-based `click_point` requires a *fresh* screenshot and
    an explicit on-screen Yes/No confirmation for that specific click.
 6. The model finishes with a short answer. Vexa's existing voice and overlay
    speak/display it.

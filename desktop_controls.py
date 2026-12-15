@@ -28,6 +28,8 @@ if sys.platform == "win32":
     _user32.GetForegroundWindow.restype = wintypes.HWND
     _user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
     _user32.GetWindowTextW.restype = ctypes.c_int
+    _user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    _user32.GetWindowRect.restype = wintypes.BOOL
 else:
     _user32 = None
 
@@ -138,9 +140,19 @@ class DesktopControls:
 
         handle, _ = self._foreground_window()
         with mss.mss() as session:
-            # The virtual display covers windows on every monitor, including
-            # monitors with negative x/y coordinates.
-            monitor = session.monitors[0]
+            virtual = session.monitors[0]
+            rectangle = wintypes.RECT()
+            if not _user32.GetWindowRect(handle, ctypes.byref(rectangle)):
+                raise RuntimeError("Could not locate the active window.")
+            # Crop to the visible active window. Sending two entire monitors
+            # for a single button would be slower and more expensive.
+            left = max(rectangle.left, virtual["left"])
+            top = max(rectangle.top, virtual["top"])
+            right = min(rectangle.right, virtual["left"] + virtual["width"])
+            bottom = min(rectangle.bottom, virtual["top"] + virtual["height"])
+            if right <= left or bottom <= top:
+                raise RuntimeError("The active window is outside the visible display.")
+            monitor = {"left": left, "top": top, "width": right-left, "height": bottom-top}
             shot = session.grab(monitor)
             image = mss.tools.to_png(shot.rgb, shot.size)
         bounds = (monitor["left"], monitor["top"], monitor["width"], monitor["height"])

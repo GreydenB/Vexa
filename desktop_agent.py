@@ -94,6 +94,8 @@ class DesktopAgent:
                     "type": "function_call_output", "call_id": call.call_id,
                     "output": result,
                 })
+                if result.startswith("Manual action required:") or result.startswith("The user did not approve"):
+                    return result
                 if image:
                     next_input.append({
                         "role": "user", "content": [

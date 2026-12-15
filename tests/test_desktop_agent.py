@@ -93,6 +93,16 @@ class DesktopAgentTest(unittest.TestCase):
         self.assertIn("stopped after 1 steps", answer)
         self.assertEqual(len(responses.requests), 1)
 
+    def test_manual_action_stops_instead_of_retrying(self):
+        responses = Responses([response(1, tool_call("click_control", {"control_id": "1:1"}, 1))])
+        controls = Controls()
+        controls.click_control = lambda control_id: "Manual action required: please click Send yourself."
+        answer = DesktopAgent(SimpleNamespace(responses=responses), controls).run(
+            [{"role": "user", "content": "Send the message"}]
+        )
+        self.assertIn("Manual action required", answer)
+        self.assertEqual(len(responses.requests), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
