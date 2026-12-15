@@ -34,6 +34,13 @@ else:
     _user32 = None
 
 
+def _literal_keys(text: str) -> str:
+    """Escape pywinauto key syntax so user text cannot trigger shortcuts."""
+    reserved = {"{": "{{}", "}": "{}}", "+": "{+}", "^": "{^}",
+                "%": "{%}", "~": "{~}", "\n": "{ENTER}", "\t": "{TAB}"}
+    return "".join(reserved.get(char, char) for char in text.replace("\r\n", "\n"))
+
+
 class DesktopControls:
     def __init__(self):
         self._controls = {}
@@ -73,7 +80,7 @@ class DesktopControls:
                 name = (info.name or "").strip()[:100]
                 control_type = str(info.control_type or "")
                 automation_id = str(info.automation_id or "")[:80]
-                if control.is_visible() and (name or control_type == "Edit"):
+                if control.is_visible() and (name or control_type in {"Edit", "Document"}):
                     reference = f"{generation}:{len(self._controls) + 1}"
                     self._controls[reference] = (
                         control, (name, control_type, automation_id)
@@ -110,11 +117,15 @@ class DesktopControls:
         control, (name, kind, _) = self._resolve(control_id)
         if any(word in name.lower() for word in BLOCKED_CONTROL_NAMES):
             return f"Manual action required: please click '{name}' yourself if you want to proceed."
+        if kind == "Document":
+            self._focus_document(control)
+            self._controls = {}
+            return f"Focused document '{name}'. Observe again before typing."
         if kind not in {
             "Button", "Hyperlink", "MenuItem", "CheckBox", "RadioButton",
             "ListItem", "TabItem", "ComboBox", "TreeItem",
         }:
-            return "Choose an actionable control. Use type_text for an Edit field."
+            return "Choose an actionable control. Use type_text for an Edit or Document field."
         try:
             control.invoke()  # Accessibility action; no mouse movement needed.
         except (AttributeError, RuntimeError, OSError):
@@ -124,13 +135,35 @@ class DesktopControls:
 
     def type_text(self, control_id: str, text: str) -> str:
         control, (name, kind, _) = self._resolve(control_id)
-        if kind != "Edit":
-            return "Choose an Edit control before entering text."
+        if kind not in {"Edit", "Document"}:
+            return "Choose an Edit or Document control before entering text."
         if len(text) > 2000:
             return "Text is too long for one desktop action."
-        control.set_edit_text(text)
+        if kind == "Edit":
+            control.set_edit_text(text)
+            result = f"Replaced text in '{name or 'edit field'}'. It was not submitted."
+        else:
+            self._focus_document(control)
+            current_handle, _ = self._foreground_window()
+            if current_handle != self._window_handle:
+                raise RuntimeError("The foreground window changed while focusing the document.")
+            control.type_keys(_literal_keys(text), with_spaces=True, vk_packet=True)
+            result = f"Typed into document '{name or 'editor'}' at its cursor. Observe to verify."
         self._controls = {}
-        return f"Entered text in '{name or 'edit field'}'. It was not submitted."
+        return result
+
+    @staticmethod
+    def _focus_document(control):
+        # Monaco and other rich editors commonly expose a Document, not an Edit.
+        # Focus through UIA first to preserve the caret; click its center only if
+        # the accessibility provider does not actually focus the document.
+        try:
+            control.set_focus()
+            if control.has_keyboard_focus():
+                return
+        except (RuntimeError, OSError, AttributeError):
+            pass
+        control.click_input()
 
     def inspect_screen(self) -> tuple[str, str]:
         """Return the image and its real desktop coordinates as separate values."""
@@ -157,10 +190,15 @@ class DesktopControls:
             image = mss.tools.to_png(shot.rgb, shot.size)
         bounds = (monitor["left"], monitor["top"], monitor["width"], monitor["height"])
         self._screen = (bounds, handle, time.monotonic())
-        description = f"Screenshot of desktop: left={bounds[0]}, top={bounds[1]}, width={bounds[2]}, height={bounds[3]}."
+        description = (
+            f"Screenshot of active window, {bounds[2]} by {bounds[3]} pixels. "
+            "For click_point use positions in THIS image: its top-left is (0, 0). "
+            "Vexa adds the desktop offset automatically."
+        )
         return description, "data:image/png;base64," + base64.b64encode(image).decode("ascii")
 
     def click_point(self, x: int, y: int) -> str:
+        """Click image-relative pixels from the latest cropped screenshot."""
         if self._screen is None:
             return "Inspect the screen first to obtain current coordinates."
         (left, top, width, height), handle, captured_at = self._screen
@@ -168,11 +206,12 @@ class DesktopControls:
         self._screen = None  # Require fresh visual evidence before every click.
         if current_handle != handle or time.monotonic() - captured_at > SCREEN_TTL_SECONDS:
             return "The screen observation is stale. Inspect the screen again."
-        if not (left <= x < left + width and top <= y < top + height):
-            return "Coordinates are outside the captured desktop."
+        if not (0 <= x < width and 0 <= y < height):
+            return "Coordinates are outside the captured image. Inspect the screen again."
+        desktop_x, desktop_y = left + x, top + y
         from approval_ui import confirm_visual_click
-        if not confirm_visual_click(x, y):
+        if not confirm_visual_click(desktop_x, desktop_y):
             return "The user did not approve the visual click. Stop this task."
         from pywinauto import mouse
-        mouse.click(coords=(x, y))
-        return f"Clicked ({x}, {y}). Observe the window or screen to verify."
+        mouse.click(coords=(desktop_x, desktop_y))
+        return f"Clicked image position ({x}, {y}). Observe the window or screen to verify."

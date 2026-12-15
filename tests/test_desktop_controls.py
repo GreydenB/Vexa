@@ -1,9 +1,12 @@
 """Verifies stale-control and irreversible-action checks without Windows UIA."""
 
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
+import sys
+import time
 
-from desktop_controls import DesktopControls
+from desktop_controls import DesktopControls, _literal_keys
 
 
 class FakeControl:
@@ -13,6 +16,9 @@ class FakeControl:
         )
         self.invoked = False
         self.edited = None
+        self.focused = False
+        self.clicked = False
+        self.typed = None
 
     def is_visible(self):
         return True
@@ -25,6 +31,18 @@ class FakeControl:
 
     def set_edit_text(self, value):
         self.edited = value
+
+    def set_focus(self):
+        self.focused = True
+
+    def has_keyboard_focus(self):
+        return self.focused
+
+    def click_input(self):
+        self.clicked = True
+
+    def type_keys(self, value, **kwargs):
+        self.typed = (value, kwargs)
 
 
 class DesktopControlsTest(unittest.TestCase):
@@ -58,6 +76,40 @@ class DesktopControlsTest(unittest.TestCase):
         self.assertIn("not submitted", desktop.type_text("fresh:1", "Greyden"))
         self.assertEqual(field.edited, "Greyden")
         self.assertEqual(desktop._controls, {})
+
+    def test_document_focus_and_literal_typing(self):
+        editor = FakeControl("Editor", "Document")
+        desktop = self.setup_control(editor)
+        answer = desktop.type_text("fresh:1", "A + B ^ {x} % ~\n")
+        self.assertIn("Typed into document", answer)
+        self.assertTrue(editor.focused)
+        self.assertFalse(editor.clicked)  # Kept the original caret when focus worked.
+        self.assertEqual(editor.typed[0], "A {+} B {^} {{}x{}} {%} {~}{ENTER}")
+        self.assertEqual(_literal_keys("{}^+%~"), "{{}{}}{^}{+}{%}{~}")
+
+    def test_document_click_fallback_if_focus_not_exposed(self):
+        editor = FakeControl("Editor", "Document")
+        editor.has_keyboard_focus = lambda: False
+        desktop = self.setup_control(editor)
+        desktop.type_text("fresh:1", "hello")
+        self.assertTrue(editor.clicked)
+
+    def test_visual_click_converts_image_coordinates_to_desktop(self):
+        clicks = []
+        approval = SimpleNamespace(confirm_visual_click=lambda x, y: clicks.append(("approve", x, y)) or True)
+        mouse = SimpleNamespace(click=lambda coords: clicks.append(("click", *coords)))
+        desktop = DesktopControls()
+        desktop._foreground_window = lambda: (12, "Editor")
+        desktop._screen = ((-200, 50, 300, 200), 12, time.monotonic())
+        with patch.dict(sys.modules, {"approval_ui": approval, "pywinauto": SimpleNamespace(mouse=mouse)}):
+            self.assertIn("Clicked image position", desktop.click_point(25, 40))
+        self.assertEqual(clicks, [("approve", -175, 90), ("click", -175, 90)])
+
+    def test_visual_click_rejects_coordinates_outside_image(self):
+        desktop = DesktopControls()
+        desktop._foreground_window = lambda: (12, "Editor")
+        desktop._screen = ((500, 200, 300, 200), 12, time.monotonic())
+        self.assertIn("outside the captured image", desktop.click_point(505, 205))
 
 
 if __name__ == "__main__":

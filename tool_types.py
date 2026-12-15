@@ -54,7 +54,7 @@ tools = [
     },
     {
         "type": "function", "name": "type_text",
-        "description": "Replace text in an Edit control from observe_window. This never submits the form.",
+        "description": "For an Edit control from observe_window, replace its contents. For a Document such as a code editor, focus it and type literal text at the cursor. Never submit a form.",
         "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}, "text": {"type": "string"}}, "required": ["control_id", "text"], "additionalProperties": False}
     },
     {
@@ -64,7 +64,7 @@ tools = [
     },
     {
         "type": "function", "name": "click_point",
-        "description": "Ask the user to approve a visual click at desktop coordinates x,y in the latest inspect_screen screenshot. Requires a fresh screenshot and the same active window.",
+        "description": "Ask the user to approve a visual click at x,y PIXELS RELATIVE TO THE IMAGE from the latest inspect_screen screenshot. The image top-left is (0,0). Never pass absolute desktop coordinates. Requires a fresh screenshot and the same active window.",
         "parameters": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["x", "y"], "additionalProperties": False}
     }
 ]

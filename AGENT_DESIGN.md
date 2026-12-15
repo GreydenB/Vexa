@@ -8,14 +8,17 @@ handles a user request as a small sequence of observations and actions:
 1. The model receives the user's request and its existing short conversation.
 2. `observe_window` reads the *active* Windows accessibility controls on demand
    (for example `Button | Save`). There is no continuously running vision model.
-3. The model chooses a named control, or `type_text` in an Edit field. The local
+3. The model chooses a named control, or `type_text` in an Edit field or Document
+   such as a code editor. Edits replace a short field; Documents receive text
+   at the caret, with keyboard metacharacters escaped. The local
    Windows code performs the action; it does not send Python code from the model
    to a shell.
 4. The result goes back to the model via `previous_response_id` and
    `function_call_output`. It can observe the changed window and continue.
 5. If the control tree does not expose the task, `inspect_screen` sends a
-   screenshot of the active window. An image-based `click_point` requires a *fresh* screenshot and
-   an explicit on-screen Yes/No confirmation for that specific click.
+   screenshot of the active window. An image-based `click_point` accepts image
+   coordinates (top-left = 0,0), converts them to desktop coordinates, and
+   requires an explicit on-screen Yes/No confirmation for that specific click.
 6. The model finishes with a short answer. Vexa's existing voice and overlay
    speak/display it.
 
