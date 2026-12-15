@@ -338,8 +338,7 @@ def transcribe_audio(filename: str = AUDIO_FILE) -> str:
 def speak_text(text: str, filename: str = TTS_FILE):
     with client.audio.speech.with_streaming_response.create(
         model="gpt-4o-mini-tts",
-        voice="onyx",
-        #voice="nova",
+        voice="nova",
         input=text
     ) as response:
         response.stream_to_file(filename)
