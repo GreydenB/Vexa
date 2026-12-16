@@ -10,6 +10,9 @@ handles a user request as a small sequence of observations and actions:
    (for example `Button | Save`). There is no continuously running vision model.
    `read_text` retrieves actual content from a selected Edit or Document through
    Windows TextPattern; the control list alone contains only labels.
+   `italicize_text` selects a unique phrase (or the whole document) and uses
+   Markdown syntax in `.md` files or the italic shortcut in Word/Google Docs.
+   Plain-text editors cannot display italics, so that tool leaves them alone.
 3. The model chooses a named control, or `type_text` in an Edit field or Document
    such as a code editor. Edits replace a short field; Documents receive text
    at the caret, with keyboard metacharacters escaped. The local

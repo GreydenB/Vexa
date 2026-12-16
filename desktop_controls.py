@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import re
 import sys
 import time
 import uuid
@@ -177,6 +178,70 @@ class DesktopControls:
         return (f"Text in {kind} '{name or 'unnamed'}'" +
                 (" (first 6000 characters)" if truncated else "") +
                 f":\n{text}")
+
+    def italicize_text(self, control_id: str, target_text: str) -> str:
+        """Format a uniquely identified range in a known rich/Markdown editor.
+
+        An empty target selects the entire document. Unrecognized plain-text
+        windows are left untouched: they cannot display rich italics.
+        """
+        control, (name, kind, _) = self._resolve(control_id)
+        if kind != "Document":
+            return "Choose the document control containing the poem."
+        _, title = self._foreground_window()
+        source = f"{title} {name}".lower()
+        markdown = bool(re.search(r"\.md\b|\.markdown\b", source))
+        rich = ("microsoft word" in source or " - word" in source or
+                "google docs" in source)
+        if not (markdown or rich):
+            return ("This is a plain-text editor, so it cannot display true "
+                    "italics. Save/open the poem as Markdown (.md) or use Word "
+                    "or Google Docs; I made no changes.")
+        try:
+            document = control.iface_text.DocumentRange
+            content = document.GetText(MAX_READ_CHARS + 1)
+        except Exception:
+            return ("This app does not expose selectable document text through "
+                    "Windows accessibility. I made no formatting changes.")
+        if not content or len(content) > MAX_READ_CHARS:
+            return "The document is empty or too long to format safely in one step."
+        if target_text:
+            if content.count(target_text) != 1:
+                return "I need the exact phrase to appear once in the document. No changes made."
+            selected = document.FindText(target_text, False, False)
+            if selected is None:
+                return "I could not select that phrase. No changes made."
+            original = target_text
+        else:
+            selected = document
+            original = content
+
+        self._focus_document(control)
+        if self._foreground_window()[0] != self._window_handle:
+            raise RuntimeError("The active window changed before formatting.")
+        selected.Select()
+        from pywinauto.keyboard import send_keys
+        if markdown:
+            if target_text:
+                formatted = f"*{original}*"
+            else:
+                # A single emphasis span cannot cross separate paragraphs.
+                formatted = "".join(
+                    f"*{line}*" + ending if line.strip() else line + ending
+                    for line, ending in (self._split_line(part) for part in content.splitlines(keepends=True))
+                )
+            send_keys(_literal_keys(formatted), with_spaces=True, vk_packet=True)
+            result = "Inserted Markdown italics markers. Check the Markdown preview to verify."
+        else:
+            send_keys("^i")
+            result = "Applied the app's italic shortcut to the selected text. Check the result."
+        self._controls = {}
+        return result
+
+    @staticmethod
+    def _split_line(part):
+        line = part.rstrip("\r\n")
+        return line, part[len(line):]
 
     @staticmethod
     def _focus_document(control):

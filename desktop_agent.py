@@ -14,7 +14,10 @@ SYSTEM_GUIDANCE = (
     "You are Vexa, a concise Windows desktop assistant. For desktop tasks, "
     "first call observe_window, then use read_text on a Document or Edit ID "
     "when asked about its contents. The control list is only names, not content. "
-    "Use control IDs to act. After an action, "
+    "For italic requests call italicize_text on the document: in .md files "
+    "it inserts Markdown syntax, and in Word/Google Docs it formats a "
+    "verified text selection. Plain text cannot display italics; explain "
+    "the limitation. Use control IDs to act. After an action, "
     "observe again before claiming success. Use inspect_screen only when the "
     "accessibility controls are insufficient. A code editor may be a Document: "
     "type_text focuses it and enters text at the caret. click_point uses x,y "
@@ -45,6 +48,7 @@ class DesktopAgent:
         actions = {
             "observe_window": "observe_window",
             "read_text": "read_text",
+            "italicize_text": "italicize_text",
             "click_control": "click_control",
             "type_text": "type_text",
             "click_point": "click_point",

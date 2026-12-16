@@ -58,6 +58,11 @@ tools = [
         "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}}, "required": ["control_id"], "additionalProperties": False}
     },
     {
+        "type": "function", "name": "italicize_text",
+        "description": "Italicize an exact phrase that appears once, or the entire Document if target_text is empty. Uses Markdown markers in .md files or Ctrl+I in Word/Google Docs after selecting text. In plain-text editors explains why true italics are unavailable and makes no changes. First read_text to confirm the poem and obtain its control ID.",
+        "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}, "target_text": {"type": "string"}}, "required": ["control_id", "target_text"], "additionalProperties": False}
+    },
+    {
         "type": "function", "name": "type_text",
         "description": "For an Edit control from observe_window, replace its contents. For a Document such as a code editor, focus it and type literal text at the cursor. Never submit a form.",
         "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}, "text": {"type": "string"}}, "required": ["control_id", "text"], "additionalProperties": False}

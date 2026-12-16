@@ -109,6 +109,56 @@ class DesktopControlsTest(unittest.TestCase):
         desktop = self.setup_control(editor)
         self.assertIn("inspect_screen", desktop.read_text("fresh:1"))
 
+    def test_plain_text_editor_explains_italics_without_touching_poem(self):
+        editor = FakeControl("Untitled-1", "Document")
+        desktop = self.setup_control(editor)
+        result = desktop.italicize_text("fresh:1", "")
+        self.assertIn("plain-text", result)
+        self.assertFalse(editor.focused)
+
+    def test_markdown_italics_wraps_whole_poem_and_preserves_lines(self):
+        calls = []
+        content = "  First line\n\nSecond line\n"
+        document = SimpleNamespace(
+            GetText=lambda limit: content,
+            Select=lambda: calls.append("select"),
+        )
+        editor = FakeControl("poem.md", "Document")
+        editor.iface_text = SimpleNamespace(DocumentRange=document)
+        desktop = self.setup_control(editor)
+        desktop._foreground_window = lambda: (12, "poem.md - Antigravity")
+        keyboard = SimpleNamespace(send_keys=lambda value, **kwargs: calls.append(value))
+        with patch.dict(sys.modules, {"pywinauto": SimpleNamespace(keyboard=keyboard),
+                                      "pywinauto.keyboard": keyboard}):
+            result = desktop.italicize_text("fresh:1", "")
+        self.assertIn("Markdown", result)
+        self.assertEqual(calls, ["select", "*  First line*{ENTER}{ENTER}*Second line*{ENTER}"])
+
+    def test_word_italics_selects_exact_phrase_before_shortcut(self):
+        calls = []
+        selected = SimpleNamespace(Select=lambda: calls.append("select phrase"))
+        document = SimpleNamespace(
+            GetText=lambda limit: "A small poem with one bright star.",
+            FindText=lambda text, backward, ignore_case: selected,
+        )
+        editor = FakeControl("Document1", "Document")
+        editor.iface_text = SimpleNamespace(DocumentRange=document)
+        desktop = self.setup_control(editor)
+        desktop._foreground_window = lambda: (12, "Document1 - Word")
+        keyboard = SimpleNamespace(send_keys=lambda value, **kwargs: calls.append(value))
+        with patch.dict(sys.modules, {"pywinauto": SimpleNamespace(keyboard=keyboard),
+                                      "pywinauto.keyboard": keyboard}):
+            result = desktop.italicize_text("fresh:1", "bright star")
+        self.assertIn("italic", result)
+        self.assertEqual(calls, ["select phrase", "^i"])
+
+    def test_ambiguous_target_is_not_formatted(self):
+        editor = FakeControl("poem.md", "Document")
+        editor.iface_text = SimpleNamespace(DocumentRange=SimpleNamespace(
+            GetText=lambda limit: "rose rose"))
+        desktop = self.setup_control(editor)
+        self.assertIn("No changes made", desktop.italicize_text("fresh:1", "rose"))
+
     def test_visual_click_converts_image_coordinates_to_desktop(self):
         clicks = []
         approval = SimpleNamespace(confirm_visual_click=lambda x, y: clicks.append(("approve", x, y)) or True)
