@@ -8,6 +8,8 @@ handles a user request as a small sequence of observations and actions:
 1. The model receives the user's request and its existing short conversation.
 2. `observe_window` reads the *active* Windows accessibility controls on demand
    (for example `Button | Save`). There is no continuously running vision model.
+   `read_text` retrieves actual content from a selected Edit or Document through
+   Windows TextPattern; the control list alone contains only labels.
 3. The model chooses a named control, or `type_text` in an Edit field or Document
    such as a code editor. Edits replace a short field; Documents receive text
    at the caret, with keyboard metacharacters escaped. The local

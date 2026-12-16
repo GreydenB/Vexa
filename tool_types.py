@@ -53,6 +53,11 @@ tools = [
         "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}}, "required": ["control_id"], "additionalProperties": False}
     },
     {
+        "type": "function", "name": "read_text",
+        "description": "Read actual text in a Document or Edit control from observe_window using Windows TextPattern. A list of controls contains names, not their document contents. If unavailable, use inspect_screen for visible text.",
+        "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}}, "required": ["control_id"], "additionalProperties": False}
+    },
+    {
         "type": "function", "name": "type_text",
         "description": "For an Edit control from observe_window, replace its contents. For a Document such as a code editor, focus it and type literal text at the cursor. Never submit a form.",
         "parameters": {"type": "object", "properties": {"control_id": {"type": "string"}, "text": {"type": "string"}}, "required": ["control_id", "text"], "additionalProperties": False}

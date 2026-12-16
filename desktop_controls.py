@@ -15,6 +15,7 @@ import uuid
 
 
 MAX_CONTROLS = 100
+MAX_READ_CHARS = 6000
 SCREEN_TTL_SECONDS = 15
 BLOCKED_CONTROL_NAMES = (
     "delete", "remove", "erase", "discard", "clear all", "purchase",
@@ -94,6 +95,7 @@ class DesktopControls:
             lines.append("No readable controls. Try inspect_screen instead.")
         elif pending:
             lines.append("More controls exist; this is a bounded snapshot.")
+        lines.append("For actual document or field contents, call read_text with its control ID.")
         return "\n".join(lines)
 
     def _resolve(self, control_id: str):
@@ -151,6 +153,30 @@ class DesktopControls:
             result = f"Typed into document '{name or 'editor'}' at its cursor. Observe to verify."
         self._controls = {}
         return result
+
+    def read_text(self, control_id: str) -> str:
+        """Read actual text via UI Automation, without moving focus or clipboard."""
+        control, (name, kind, _) = self._resolve(control_id)
+        if kind not in {"Document", "Edit"}:
+            return "Choose a Document or Edit control to read its contents."
+        try:
+            text = control.iface_text.DocumentRange.GetText(MAX_READ_CHARS + 1)
+        except Exception:
+            if kind != "Edit":
+                return ("This document does not expose its text to Windows "
+                        "accessibility. Try inspect_screen to read visible text.")
+            try:
+                text = control.get_value()
+            except Exception:
+                return ("This field does not expose its text to Windows "
+                        "accessibility. Try inspect_screen to read visible text.")
+        if text is None:
+            return "This control returned no text. Try inspect_screen."
+        truncated = len(text) > MAX_READ_CHARS
+        text = text[:MAX_READ_CHARS]
+        return (f"Text in {kind} '{name or 'unnamed'}'" +
+                (" (first 6000 characters)" if truncated else "") +
+                f":\n{text}")
 
     @staticmethod
     def _focus_document(control):

@@ -43,6 +43,10 @@ class Controls:
         self.actions.append("screen")
         return "Screen left=0, top=0", "data:image/png;base64,dGVzdA=="
 
+    def read_text(self, control_id):
+        self.actions.append(("read", control_id))
+        return "Text in Document: a poem"
+
 
 class DesktopAgentTest(unittest.TestCase):
     def test_observe_act_verify_uses_text_and_previous_response_id(self):
@@ -76,6 +80,19 @@ class DesktopAgentTest(unittest.TestCase):
         self.assertEqual(second[0]["type"], "function_call_output")
         self.assertEqual(second[1]["content"][1]["type"], "input_image")
         self.assertTrue(second[1]["content"][1]["image_url"].startswith("data:image/"))
+
+    def test_read_text_is_returned_as_text_without_a_screenshot(self):
+        responses = Responses([
+            response(1, tool_call("read_text", {"control_id": "1:1"}, 1)),
+            response(2, text="The poem says a poem."),
+        ])
+        controls = Controls()
+        DesktopAgent(SimpleNamespace(responses=responses), controls).run(
+            [{"role": "user", "content": "Read my poem"}]
+        )
+        self.assertEqual(controls.actions, [("read", "1:1")])
+        self.assertIn("a poem", responses.requests[1]["input"][0]["output"])
+        self.assertEqual(len(responses.requests[1]["input"]), 1)
 
     def test_cancel_stops_before_any_api_call(self):
         responses = Responses([])

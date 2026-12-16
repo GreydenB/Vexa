@@ -12,7 +12,9 @@ MAX_MODEL_STEPS = 12
 
 SYSTEM_GUIDANCE = (
     "You are Vexa, a concise Windows desktop assistant. For desktop tasks, "
-    "first call observe_window, then use control IDs to act. After an action, "
+    "first call observe_window, then use read_text on a Document or Edit ID "
+    "when asked about its contents. The control list is only names, not content. "
+    "Use control IDs to act. After an action, "
     "observe again before claiming success. Use inspect_screen only when the "
     "accessibility controls are insufficient. A code editor may be a Document: "
     "type_text focuses it and enters text at the caret. click_point uses x,y "
@@ -42,6 +44,7 @@ class DesktopAgent:
             return str(function(**arguments)), None
         actions = {
             "observe_window": "observe_window",
+            "read_text": "read_text",
             "click_control": "click_control",
             "type_text": "type_text",
             "click_point": "click_point",

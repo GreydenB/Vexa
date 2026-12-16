@@ -94,6 +94,21 @@ class DesktopControlsTest(unittest.TestCase):
         desktop.type_text("fresh:1", "hello")
         self.assertTrue(editor.clicked)
 
+    def test_read_document_uses_text_pattern_without_changing_focus(self):
+        editor = FakeControl("Poem", "Document")
+        editor.iface_text = SimpleNamespace(DocumentRange=SimpleNamespace(
+            GetText=lambda limit: "First line\nSecond line"))
+        desktop = self.setup_control(editor)
+        result = desktop.read_text("fresh:1")
+        self.assertIn("First line\nSecond line", result)
+        self.assertFalse(editor.focused)
+        self.assertFalse(editor.clicked)
+
+    def test_read_document_explains_visual_fallback_when_text_unavailable(self):
+        editor = FakeControl("Poem", "Document")
+        desktop = self.setup_control(editor)
+        self.assertIn("inspect_screen", desktop.read_text("fresh:1"))
+
     def test_visual_click_converts_image_coordinates_to_desktop(self):
         clicks = []
         approval = SimpleNamespace(confirm_visual_click=lambda x, y: clicks.append(("approve", x, y)) or True)
