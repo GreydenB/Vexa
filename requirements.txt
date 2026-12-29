@@ -1,0 +1,11 @@
+openai
+python-dotenv
+sounddevice
+soundfile
+numpy
+keyboard
+pygame
+rapidfuzz
+PySide6
+mss
+pywinauto

@@ -12,7 +12,6 @@ import time
 import msvcrt
 import threading
 from rapidfuzz.fuzz import ratio
-import json
 import queue
 import re
 from PySide6.QtCore import QTimer
@@ -26,14 +25,9 @@ from waveform_overlay import (
     initialize_waveform,
     shutdown_application,
 )
-import tool_types
 import vexa_tools
-
-FUNCTIONS = {
-    "open_application": vexa_tools.open_application,
-    "take_screenshot": vexa_tools.take_screenshot,
-    "open_popup": vexa_tools.open_popup,
-}
+from desktop_agent import DesktopAgent
+from approval_ui import initialize_approval
 
 _popup_commands: queue.Queue[tuple[str, object | None]] = queue.Queue()
 _popup_interrupt = threading.Event()
@@ -367,6 +361,7 @@ def speak_text(text: str, filename: str = TTS_FILE):
 
 def main():
     listening = False
+    desktop_agent = DesktopAgent(client)
     microphone = MicrophoneStream()
     microphone.start()
     conversation = [{
@@ -610,79 +605,10 @@ def main():
                                 }
                                 pending_screenshot = None
 
-                            response = client.responses.create(
-                                model="gpt-5.4",
-                                input=request_input,
-                                tools=tool_types.tools,
-                            )
-
-                            tool_calls = [
-                                item for item in response.output
-                                if item.type == "function_call"
-                            ]
-                            if tool_calls:
-                                follow_up_input = list(request_input)
-                                screenshot_data_url = None
-
-                                for item in tool_calls:
-                                    function_name = item.name
-                                    arguments = json.loads(item.arguments)
-
-                                    print(f"Calling: {function_name}")
-                                    print(f"Arguments: {arguments}")
-
-                                    function = FUNCTIONS.get(function_name)
-                                    result = (
-                                        function(**arguments)
-                                        if function
-                                        else f"Unknown function: {function_name}"
-                                    )
-
-                                    follow_up_input.append({
-                                        "type": "function_call",
-                                        "call_id": item.call_id,
-                                        "name": item.name,
-                                        "arguments": item.arguments,
-                                    })
-
-                                    if (
-                                        function_name == "take_screenshot"
-                                        and isinstance(result, str)
-                                        and result.startswith("data:image/")
-                                    ):
-                                        screenshot_data_url = result
-                                        tool_output = "Screenshot captured and attached below."
-                                    else:
-                                        tool_output = str(result)
-
-                                    follow_up_input.append({
-                                        "type": "function_call_output",
-                                        "call_id": item.call_id,
-                                        "output": tool_output,
-                                    })
-
-                                if screenshot_data_url:
-                                    follow_up_input.append({
-                                        "role": "user",
-                                        "content": [
-                                            {
-                                                "type": "input_text",
-                                                "text": "Here is the captured screenshot. Answer the user's question concisely.",
-                                            },
-                                            {
-                                                "type": "input_image",
-                                                "image_url": screenshot_data_url,
-                                            },
-                                        ],
-                                    })
-
-                                response = client.responses.create(
-                                    model="gpt-5.4",
-                                    input=follow_up_input,
-                                    tools=tool_types.tools,
-                                )
-
-                            reply = response.output_text
+                            reply = desktop_agent.run(request_input, cancel=_popup_interrupt)
+                            if _popup_interrupt.is_set():
+                                conversation.pop()  # Do not retain an interrupted request.
+                                continue
                             
                             conversation.append({
                                 "role": "assistant",
@@ -727,6 +653,7 @@ if __name__ == "__main__":
     app = QApplication([])
     app.setQuitOnLastWindowClosed(False)
     initialize_waveform()
+    initialize_approval()
     initialize_popup(submit_popup_command)
 
     def run_assistant() -> None:
